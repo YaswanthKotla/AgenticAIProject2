@@ -7,28 +7,52 @@ ORDER = ["no_tools", "minimal", "standard", "verbose", "misleading"]
 TOOL_V = ORDER[1:]
 
 
-def b(s):
-    return s.map({True: 1.0, False: 0.0, "True": 1.0, "False": 0.0})
+def to_rate(series):
+    return (
+        series.astype("string")
+            .str.lower()
+            .map({"true": 1.0, "false": 0.0})
+    )
 
 
-for c in ["selection_correct", "answer_correct", "missed_call",
-          "unnecessary_call", "hit_max_steps"]:
-    if c in df:
-        df[c] = b(df[c])
-tool = df[df.variant != "no_tools"]
+for c in [
+    "selection_correct",
+    "answer_correct",
+    "missed_call",
+    "unnecessary_call",
+    "hit_max_steps",
+]:
+    if c in df.columns:
+        df[c] = to_rate(df[c])
+
+tool = df[df["variant"] != "no_tools"].copy()
 
 # Fig 1: selection heatmap (H1)
+
+column_order = ["none", "num", "text", "w_temp", "w_diff", "w_mul"]
+column_labels = [
+    "No Tools",
+    "Calculator",
+    "Wikipedia",
+    "Weather",
+    "Weather &\nDifference",
+    "Weather &\nMultiplication",
+]
 pv = tool.pivot_table(index="variant", columns="atype",
                       values="selection_correct", aggfunc="mean")
-pv = pv.reindex(TOOL_V)
-fig, ax = plt.subplots(figsize=(7, 3.5))
+pv = pv.reindex(index=TOOL_V, columns=column_order)
+fig, ax = plt.subplots(figsize=(10, 6))
 im = ax.imshow(pv.values, cmap="RdYlGn", vmin=0, vmax=1)
-ax.set_xticks(range(len(pv.columns)), pv.columns)
-ax.set_yticks(range(len(pv.index)), pv.index)
+
+ax.set_xticks(range(len(column_labels)))
+ax.set_xticklabels(column_labels)
+ax.set_yticks(range(len(pv.index)))
+ax.set_yticklabels(pv.index)
+
 for i in range(pv.shape[0]):
     for j in range(pv.shape[1]):
-        ax.text(j, i, f"{pv.values[i, j]:.0%}", ha="center", va="center")
-fig.colorbar(im, label="Selection accuracy")
+        ax.text(j, i, f"{pv.values[i, j]:.2f}", ha="center", va="center")
+fig.colorbar(im, label="Tool-Selection accuracy", shrink=0.8)
 ax.set_title("Tool selection accuracy by description variant")
 fig.tight_layout()
 fig.savefig("fig1_selection_heatmap.png", dpi=200)
@@ -73,13 +97,42 @@ plt.tight_layout()
 plt.savefig("fig4_answer_accuracy.png", dpi=200)
 
 # Fig 5: failure modes
-fm = [c for c in ["missed_call", "unnecessary_call", "hit_max_steps"]
-      if c in tool]
-tool.groupby("variant")[fm].mean().reindex(TOOL_V).plot(
-    kind="bar", figsize=(7, 3.5))
-plt.ylabel("Rate")
-plt.title("Failure modes by variant")
-plt.xticks(rotation=0)
+# Fig 5: failure modes, using only applicable trials
+variants = ["minimal", "standard", "verbose", "misleading"]
+
+# Missed calls apply only when a tool is needed.
+missed = (
+    tool[tool["atype"] != "none"]
+        .groupby("variant")["missed_call"]
+        .mean()
+)
+
+# Unnecessary calls apply only when no tool is needed.
+unnecessary = (
+    tool[tool["atype"] == "none"]
+        .groupby("variant")["unnecessary_call"]
+        .mean()
+)
+
+failure_data = {
+    "Missed call\n(tool needed)": missed,
+    "Unnecessary call\n(no tool needed)": unnecessary,
+}
+
+# Include this metric only if your CSV has the column.
+if "hit_max_steps" in tool.columns:
+    failure_data["Hit max steps"] = (
+        tool.groupby("variant")["hit_max_steps"].mean()
+    )
+
+failure = pd.DataFrame(failure_data).reindex(variants)
+
+ax = failure.plot(kind="bar", figsize=(8, 4))
+ax.set_ylabel("Rate within applicable trials")
+ax.set_title("Failure modes by description condition")
+ax.set_xticklabels(variants, rotation=0)
+ax.set_ylim(0.0, 0.3)
+ax.legend(title="Metric")
 plt.tight_layout()
 plt.savefig("fig5_failures.png", dpi=200)
 
